@@ -1,0 +1,3 @@
+.PHONY: cicd-integration-test
+cicd-integration-test:
+	echo "Implement integration test please"

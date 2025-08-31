@@ -1,0 +1,50 @@
+### BUILD STAGE
+FROM python:3.13-alpine3.20 AS build
+
+RUN apk add --no-cache make
+
+WORKDIR /src
+
+COPY uv.lock pyproject.toml ./
+RUN --mount=type=cache,target="/root/.cache" \
+	pip install uv \
+	&& uv sync --frozen --no-dev
+
+COPY . .
+EXPOSE 8080
+
+### TEST STAGE
+FROM build AS test
+ENTRYPOINT ["make"]
+CMD ["coverage-test", "COBERTURA_FILE=/out/cobertura.xml"]
+
+### RELEASE STAGE
+FROM python:3.13-alpine3.20 AS release
+
+USER root
+# Install all required libraries for numpy
+RUN apk add --no-cache \
+	libgcc \
+	libstdc++ \
+	gfortran \
+	lapack-dev
+
+# Create user for security
+RUN addgroup -g 1000 appuser && adduser -u 1000 -G appuser -s /bin/sh -D appuser
+USER appuser
+
+RUN pip install ddtrace
+ENV PATH="/home/appuser/.local/bin:${PATH}"
+
+WORKDIR /home/appuser/app
+
+COPY --from=build /src/src .
+COPY --from=build /usr/local/lib /usr/local/lib
+COPY config/base_uvicorn_log_config.json base_uvicorn_log_config.json
+COPY --chown=appuser:appuser deploy/entrypoint.sh entrypoint.sh
+RUN chmod 755 entrypoint.sh
+EXPOSE 8080
+
+HEALTHCHECK CMD curl -f http://localhost:8080/healthz || exit 1
+
+CMD ["./entrypoint.sh"]
